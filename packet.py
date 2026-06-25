@@ -1,54 +1,65 @@
 """
 packet.py
----------
-Anatomia do pacote do RDT 3.0 (protocolo de bit alternante).
+=========
+O pacote do RDT 3.0 e as funcoes para empacotar / desempacotar.
 
-Mapeia diretamente os conceitos de Kurose:
-    - SeqNum  : 1 bit (0/1) que alterna a cada pacote confirmado -> detecta duplicatas
-    - Checksum: valor calculado sobre cabecalho + dados          -> detecta corrupcao
-    - Payload : dados da camada de aplicacao
+Um pacote tem 3 campos (a "anatomia" descrita por Kurose):
+    seq      -> numero de sequencia: 0 ou 1 (o "bit alternante")
+    checksum -> numero que protege os dados contra corrupcao
+    data     -> o conteudo (payload) ou a palavra "ACK"
 
-Simplificacao didatica: make_pkt(seq, data, checksum) vira o construtor
-Packet(seq, data, checksum) direto.
+Como os dados viajam pela rede como BYTES, usamos um formato de texto bem
+simples para mandar no fio:
+
+    "seq|checksum|data"     ex.:  "0|853|Ola mundo"
+
+E so separar por "|" do outro lado para remontar o pacote.
 """
 
 
-def compute_checksum(seq_num, data):
+def compute_checksum(seq, data):
     """
-    Checksum DIDATICO: soma o valor ASCII de cada caractere + o numero de sequencia.
-
-    NAO e um checksum seguro (um CRC seria o padrao real); serve apenas para
-    demonstrar o mecanismo de deteccao de corrupcao.
+    Checksum DIDATICO: soma o codigo ASCII de cada letra + o numero de sequencia.
+    Nao e seguro (o ideal seria um CRC), mas e otimo para enxergar o mecanismo:
+    se UM caractere dos dados mudar, a soma muda e o receptor percebe.
     """
-    return sum(ord(char) for char in data) + seq_num
+    return sum(ord(letra) for letra in data) + seq
 
 
 class Packet:
-    """Pacote que transita pelo canal fisico (dados ou ACK)."""
+    """Um pacote que viaja pelo canal (pode ser de dados ou um ACK)."""
 
-    def __init__(self, seq_num, data, checksum):
-        self.seq_num = seq_num   # 0 ou 1
-        self.data = data         # payload (dados) ou "ACK"
-        self.checksum = checksum
-
-    def is_corrupt(self):
-        """corrupt(packet): True se o checksum recebido nao bate com o recalculado."""
-        return self.checksum != compute_checksum(self.seq_num, self.data)
+    def __init__(self, seq, data, checksum):
+        self.seq = seq            # 0 ou 1
+        self.data = data          # texto da mensagem (ou "ACK")
+        self.checksum = checksum  # valor que veio junto do pacote
 
     def __repr__(self):
-        return f"Packet(seq={self.seq_num}, data='{self.data}', chk={self.checksum})"
+        return f"Packet(seq={self.seq}, data='{self.data}', checksum={self.checksum})"
 
 
-def make_pkt(seq_num, data):
-    """make_pkt(seq, data, checksum): encapsula seq + dados + checksum calculado."""
-    return Packet(seq_num, data, compute_checksum(seq_num, data))
+def make_packet(seq, data):
+    """Cria um pacote ja com o checksum certo calculado."""
+    return Packet(seq, data, compute_checksum(seq, data))
 
 
-def make_ack(seq_num):
-    """Gera um pacote de ACK com checksum valido para o seq_num dado."""
-    return make_pkt(seq_num, "ACK")
+def is_corrupt(pkt):
+    """
+    True se o pacote chegou corrompido.
+    Recalculamos o checksum a partir dos dados recebidos e comparamos com o
+    checksum que veio dentro do pacote. Se forem diferentes, algo mudou no
+    meio do caminho.
+    """
+    return pkt.checksum != compute_checksum(pkt.seq, pkt.data)
 
 
-def is_ack(packet, seq_num):
-    """isACK(packet, seq): valida que e um ACK integro e do seq esperado."""
-    return (not packet.is_corrupt()) and packet.seq_num == seq_num
+def to_bytes(pkt):
+    """Transforma o pacote no texto 'seq|checksum|data' e converte para bytes."""
+    return f"{pkt.seq}|{pkt.checksum}|{pkt.data}".encode("utf-8")
+
+
+def from_bytes(raw):
+    """Faz o caminho inverso: dos bytes recebidos remonta o objeto Packet."""
+    texto = raw.decode("utf-8")
+    seq, checksum, data = texto.split("|", 2)  # divide em no maximo 3 partes
+    return Packet(int(seq), data, int(checksum))
